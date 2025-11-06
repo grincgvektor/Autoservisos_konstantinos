@@ -1,0 +1,8 @@
+{
+  "name": "Konstantinos_Autoservisos",
+  "description": "AI asistent 'Kosťour Mechanik' pro diagnostiku a opravy vozidel s hlasovým a kamerovým rozhraním. Pomáhá řešit problémy s vozidlem, které popíše uživatel.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}

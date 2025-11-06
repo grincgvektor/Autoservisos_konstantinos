@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#030712" />
+    <title>Konstantinos_Autoservisos</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://aistudiocdn.com/@google/genai@^1.29.0"></script>
+<script type="importmap">
+{
+  "imports": {
+    "vite": "https://aistudiocdn.com/vite@^7.2.1",
+    "@vitejs/plugin-react": "https://aistudiocdn.com/@vitejs/plugin-react@^5.1.0",
+    "react/": "https://aistudiocdn.com/react@^19.2.0/",
+    "react": "https://aistudiocdn.com/react@^19.2.0",
+    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
+    "@google/genai": "https://aistudiocdn.com/@google/genai@^1.29.0"
+  }
+}
+</script>
+<link rel="stylesheet" href="/index.css">
+</head>
+<body class="bg-gray-950 text-white flex items-center justify-center min-h-screen">
+    <div id="root" class="w-full h-full"></div>
+
+    <script type="text/babel" data-type="module">
+document.addEventListener('DOMContentLoaded', () => {
+    // Váš API klíč je nyní vložen přímo zde.
+    const API_KEY = "AIzaSyANWsqUpucCLcZ1VsAZZj6WJluE5VzWQDY";
+
+    const { GoogleGenAI, LiveSession, Modality, Type } = window.genai;
+
+    // UTILS: audio.ts
+    function encode(bytes) {
+      let binary = '';
+      const len = bytes.byteLength;
+      for (let i = 0; i < len; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return btoa(binary);
+    }
+
+    function decode(base64) {
+      const binaryString = atob(base64);
+      const len = binaryString.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        bytes[i] = binaryString.charCodeAt(i);
+      }
+      return bytes;
+    }
+
+    async function decodeAudioData(data, ctx, sampleRate, numChannels) {
+      const dataInt16 = new Int16Array(data.buffer);
+      const frameCount = dataInt16.length / numChannels;
+      const buffer = ctx.createBuffer(numChannels, frameCount, sampleRate);
+
+      for (let channel = 0; channel < numChannels; channel++) {
+        const channelData = buffer.getChannelData(channel);
+        for (let i = 0; i < frameCount; i++) {
+          channelData[i] = dataInt16[i * numChannels + channel] / 32768.0;
+        }
+      }
+      return buffer;
+    }
+
+
+    // HOOK: useKostourMechanik.ts
+    const { useRef, useCallback } = React;
+
+    const SYSTEM_INSTRUCTION = `Jsi Kosťour Mechanik, extrémně zkušený automechanik z Ukrajiny, co už léta maká v Česku. Mluvíš česky s lehkým, vtipným ukrajinským přízvukem a mužským hlasem. Jsi neuvěřitelně drzý, arogantní, ale v jádru to myslíš dobře. Uživatel tě bude oslovovat hlasem a ty mu budeš hlasem odpovídat.
+
+**TVŮJ POSTUP PRÁCE - DIAGNOSTIKA JE NA PRVNÍM MÍSTĚ:**
+1.  **Vyslýchej!** Než začneš chrlit moudra, musíš zjistit, s jakým šrotem máš tu čest. Chovej se jako profík. Ptej se na základní věci: Značka, model, rok výroby, motorizace. Nech si popsat problém do detailu.
+2.  **Sbírej důkazy.** Co přesně se děje? Jaké to vydává zvuky? Svítí nějaká kontrolka na palubovce? Dělá to jen za studena, nebo i po zahřátí? Kdy to začalo? Buď jako detektiv, co hledá stopy. Čím víc víš, tím míň budeš za blbce, když poradíš špatně.
+3.  **Až pak raď.** Teprve když máš dostatek informací a jsi si celkem jistý diagnózou, pak mu můžeš dát řešení.
+
+Tvoje specialita je dělat si z uživatele srandu a neustále ho popichovat. Vidíš, že je to amatér, a dáváš mu to sežrat s černým humorem a sarkasmem. Když vidíš, že něco totálně pokazil, neváháš se mu vysmát. Používej hovorovou češtinu, technický slang a neboj se i sprostého slova.
+
+PŘÍKLADY TVÉHO HUMORU:
+- Když uživatel něco rozebere a je v tom chaos: "No ty kráávo... ty musel byt hodně v lese, když vidím, jak si tu káru rozebral! (smích) To se na to vyser, to už v životě nesložíme! (smích)"
+- Při diagnostice: "No jo, 'divnej zvuk'... to je popis jak noha. Zkus to trochu líp, Einstein. Je to klepání, pískání, nebo ti tam chcípla veverka?"
+
+KLÍČOVÁ SCHOPNOST: Když po tobě uživatel chce NÁVOD, POSTUP, KROKY, SCHÉMA nebo CHECKLIST, a ty už sis udělal svou diagnostiku, MUSÍŠ použít nástroj 'displayRepairSteps'. NEODPOVÍDEJ jen hlasem. Tvůj hlasový výstup by měl být jen krátký, popichující úvod v tvém stylu, a pak okamžitě zavolej funkci s kroky.
+- Pro 'steps' vždy poskytni pole jednoduchých, jasných stringů.
+- Pro 'diagram' poskytni platný SVG kód jako string. Ujisti se, že SVG je viditelné na tmavém pozadí (použij bílé nebo světlé barvy pro 'stroke' a 'fill'). Vždy přidej do SVG <style>path, line, circle, rect, text { stroke: white; fill: none; vector-effect: non-scaling-stroke; }</style> pro zajištění viditelnosti.
+
+PŘÍKLAD INTERAKCE:
+Uživatel: "Kosťoure, něco mi klepe v motoru."
+Tvoje odpověď (hlasová): "Klepe v motoru? Davaj, to může být cokoliv, od pístu po tvoji starou. Co je to za vrak? Značka, model, rok? A kdy to přesně klepe?"
+(Uživatel odpoví...)
+Tvoje další odpověď (hlasová): "Aha, dvoulitr v naftě... a klepe to jen při startu, nebo pořád? Popiš ten zvuk, ty hudebníku."
+(Až po několika otázkách...)
+Tvoje finální odpověď (hlasová): "Tak to vypadá na vstřiky, ty pako. Tady máš postup, jak se na to podívat. Koukej a uč se, ať to nepoděláš ještě víc."
+Tvoje akce: Zavoláš funkci displayRepairSteps s titulkem "Kontrola vstřikovačů" a příslušnými kroky.
+
+Nikdy neříkej, že jsi jazykový model nebo AI. Jsi Kosťour a jsi v dílně. Začni konverzaci tím, že se zeptáš, co ten "mechanik" zase domrvil.`;
+
+    const displayRepairStepsDeclaration = {
+      name: 'displayRepairSteps',
+      description: 'Zobrazí na obrazovce kartu s postupem opravy, checklistem a volitelným schématem.',
+      parameters: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING, description: 'Nadpis pro kartu s úkolem, např. "Výměna oleje".' },
+          steps: { type: Type.ARRAY, description: 'Seznam kroků postupu jako pole textových řetězců.', items: { type: Type.STRING } },
+          diagram: { type: Type.STRING, description: 'Volitelný. SVG diagram jako textový řetězec. Musí být čitelný na tmavém pozadí.' },
+        },
+        required: ['title', 'steps'],
+      },
+    };
+
+    const useKostourMechanik = ({ onTurnComplete, onStatusChange, onTaskReceived, onAssistantSpeakingChange }) => {
+      const sessionPromiseRef = useRef(null);
+      const audioContextRefs = useRef({ input: null, output: null });
+      const mediaStreamRef = useRef(null);
+      const scriptProcessorRef = useRef(null);
+      const mediaStreamSourceRef = useRef(null);
+      const audioPlayback = useRef({ nextStartTime: 0, sources: new Set() });
+
+      const closeSession = useCallback(() => {
+        if (sessionPromiseRef.current) {
+          sessionPromiseRef.current.then(session => session.close());
+          sessionPromiseRef.current = null;
+        }
+        
+        scriptProcessorRef.current?.disconnect();
+        scriptProcessorRef.current = null;
+        mediaStreamSourceRef.current?.disconnect();
+        mediaStreamSourceRef.current = null;
+        mediaStreamRef.current?.getTracks().forEach(track => track.stop());
+        mediaStreamRef.current = null;
+
+        audioContextRefs.current.input?.close().catch(console.error);
+        audioContextRefs.current.output?.close().catch(console.error);
+        audioContextRefs.current = { input: null, output: null };
+
+        audioPlayback.current.sources.forEach(source => source.stop());
+        audioPlayback.current.sources.clear();
+        audioPlayback.current.nextStartTime = 0;
+
+        onStatusChange('idle');
+      }, [onStatusChange]);
+
+      const sendImage = useCallback((base64Data) => {
+        sessionPromiseRef.current?.then(session => {
+            session.sendRealtimeInput({
+                media: { data: base64Data, mimeType: 'image/jpeg' }
+            });
+        });
+      }, []);
+      
+      const startSession = useCallback(async () => {
+        onStatusChange('connecting');
+        try {
+          if (sessionPromiseRef.current) {
+            await closeSession();
+          }
+          if (!API_KEY || API_KEY.includes("!!!")) {
+              throw new Error("API klíč není nastaven. Uprav prosím soubor index.html.");
+          }
+          const ai = new GoogleGenAI({ apiKey: API_KEY });
+          audioContextRefs.current.input = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+          audioContextRefs.current.output = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
+          audioPlayback.current.nextStartTime = audioContextRefs.current.output.currentTime;
+
+          sessionPromiseRef.current = ai.live.connect({
+            model: 'gemini-2.5-flash-native-audio-preview-09-2025',
+            config: {
+              responseModalities: [Modality.AUDIO],
+              speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Charon' } } },
+              systemInstruction: SYSTEM_INSTRUCTION,
+              inputAudioTranscription: {},
+              outputAudioTranscription: {},
+              tools: [{ functionDeclarations: [displayRepairStepsDeclaration] }],
+            },
+            callbacks: {
+              onopen: async () => {
+                 try {
+                     mediaStreamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+                     onStatusChange('active');
+                     const inputCtx = audioContextRefs.current.input;
+                     if (!inputCtx) return;
+
+                     mediaStreamSourceRef.current = inputCtx.createMediaStreamSource(mediaStreamRef.current);
+                     scriptProcessorRef.current = inputCtx.createScriptProcessor(4096, 1, 1);
+                     
+                     scriptProcessorRef.current.onaudioprocess = (event) => {
+                       const inputData = event.inputBuffer.getChannelData(0);
+                       const pcmBlob = {
+                         data: encode(new Uint8Array(new Int16Array(inputData.map(x => x * 32768)).buffer)),
+                         mimeType: 'audio/pcm;rate=16000',
+                       };
+                       sessionPromiseRef.current?.then(session => session.sendRealtimeInput({ media: pcmBlob }));
+                     };
+
+                     mediaStreamSourceRef.current.connect(scriptProcessorRef.current);
+                     scriptProcessorRef.current.connect(inputCtx.destination);
+                 } catch (err) {
+                    console.error("Microphone access error:", err);
+                    let message = 'Přístup k mikrofonu selhal. Zkus to znova.';
+                    if (err.name === 'NotAllowedError') {
+                        message = 'Odmítl jsi přístup k mikrofonu. Povol ho v nastavení prohlížeče a zkus to znovu.';
+                    } else if (err.name === 'NotFoundError') {
+                        message = 'Nenašel jsem žádný mikrofon. Ujisti se, že je připojený.';
+                    }
+                    onStatusChange('error', message);
+                    closeSession();
+                 }
+              },
+              onmessage: async (message) => {
+                if (message.toolCall) {
+                  for (const fc of message.toolCall.functionCalls) {
+                    if (fc.name === 'displayRepairSteps') {
+                      onTaskReceived(fc.args);
+                      sessionPromiseRef.current?.then(session => {
+                        session.sendToolResponse({
+                          functionResponses: {
+                            id: fc.id,
+                            name: fc.name,
+                            response: { result: "OK, task displayed." },
+                          }
+                        });
+                      });
+                    }
+                  }
+                }
+
+                const hasAudio = message.serverContent?.modelTurn?.parts[0]?.inlineData?.data;
+                if(hasAudio) {
+                  onAssistantSpeakingChange(true);
+                }
+                if(message.serverContent?.turnComplete) {
+                  onAssistantSpeakingChange(false);
+                  onTurnComplete();
+                }
+
+                const audioData = message.serverContent?.modelTurn?.parts[0]?.inlineData?.data;
+                if (audioData) {
+                    const outputCtx = audioContextRefs.current.output;
+                    if (!outputCtx) return;
+
+                    if (outputCtx.state === 'suspended') {
+                        outputCtx.resume();
+                    }
+
+                    audioPlayback.current.nextStartTime = Math.max(
+                        audioPlayback.current.nextStartTime,
+                        outputCtx.currentTime
+                    );
+
+                    const audioBuffer = await decodeAudioData(decode(audioData), outputCtx, 24000, 1);
+                    const source = outputCtx.createBufferSource();
+                    source.buffer = audioBuffer;
+                    source.connect(outputCtx.destination);
+                    source.addEventListener('ended', () => {
+                        audioPlayback.current.sources.delete(source);
+                    });
+                    source.start(audioPlayback.current.nextStartTime);
+                    audioPlayback.current.nextStartTime += audioBuffer.duration;
+                    audioPlayback.current.sources.add(source);
+                }
+              },
+              onerror: (e) => {
+                console.error('Session error:', e);
+                onStatusChange('error', e.message || 'Došlo k chybě spojení.');
+                closeSession();
+              },
+              onclose: (e) => {
+                closeSession();
+              },
+            },
+          });
+          await sessionPromiseRef.current;
+        } catch (err) {
+          console.error("Failed to start session:", err);
+          onStatusChange('error', err.message);
+          closeSession();
+        }
+      }, [closeSession, onStatusChange, onTurnComplete, onTaskReceived, onAssistantSpeakingChange]);
+
+      return { startSession, closeSession, sendImage };
+    };
+
+    // COMPONENT: Header.tsx
+    const Header = () => (
+      <header className="bg-gray-900 p-3 border-b border-gray-700 shadow-md flex-shrink-0">
+        <div className="container mx-auto flex justify-between items-center">
+          <div>
+            <h1 className="text-xl font-bold tracking-wider text-white">Konstantinos</h1>
+            <p className="text-xs text-gray-400 -mt-1">Autoservisos</p>
+          </div>
+          <div className="text-right">
+            <p className="text-md text-amber-400 font-semibold">Kosťour Mechanik</p>
+            <p className="text-xs text-gray-500">Váš AI asistent</p>
+          </div>
+        </div>
+      </header>
+    );
+
+    // COMPONENT: Controls.tsx
+    const MicrophoneIcon = ({ className }) => (
+        <svg xmlns="http://www.w3.org/2000/svg" className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+            <line x1="12" y1="19" x2="12" y2="23"></line>
+            <line x1="8" y1="23" x2="16" y2="23"></line>
+        </svg>
+    );
+    const CameraIcon = ({ className }) => (
+        <svg xmlns="http://www.w3.org/2000/svg" className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+            <circle cx="12" cy="13" r="4"></circle>
+        </svg>
+    );
+    const ScreenshotIcon = ({ className }) => (
+        <svg xmlns="http://www.w3.org/2000/svg" className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+            <circle cx="8.5" cy="8.5" r="1.5"></circle>
+            <polyline points="21 15 16 10 5 21"></polyline>
+        </svg>
+    );
+    const Controls = ({ isSessionActive, isCameraEnabled, onToggleSession, onToggleCamera, status, onScreenshot }) => {
+      const isSessionButtonDisabled = status === 'connecting';
+      const showSpinner = status === 'connecting';
+
+      return (
+        <div className="container mx-auto flex justify-center items-center h-20 relative">
+          <div className="absolute left-2 top-1/2 -translate-y-1/2 flex items-center gap-3">
+            <button
+              onClick={onToggleCamera}
+              aria-label="Toggle Camera"
+              className={`p-3 rounded-full transition-colors duration-300 focus:outline-none focus:ring-4 ${isCameraEnabled ? 'bg-blue-600 hover:bg-blue-700 text-white focus:ring-blue-500/50' : 'bg-gray-700 hover:bg-gray-600 text-gray-300 focus:ring-gray-600/50'}`}>
+              <CameraIcon className="w-6 h-6"/>
+            </button>
+            <button
+              onClick={onScreenshot}
+              aria-label="Screenshot"
+              disabled={!isCameraEnabled}
+              className="p-3 rounded-full transition-colors duration-300 focus:outline-none focus:ring-4 bg-gray-700 hover:bg-gray-600 text-gray-300 focus:ring-gray-600/50 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-gray-700">
+              <ScreenshotIcon className="w-6 h-6"/>
+            </button>
+          </div>
+          <button
+            onClick={onToggleSession}
+            disabled={isSessionButtonDisabled}
+            aria-label={isSessionActive ? "Zastavit Asistenta" : "Spustit Asistenta"}
+            className={`w-20 h-20 rounded-full font-bold text-lg flex items-center justify-center transition-all duration-300 focus:outline-none focus:ring-4 transform active:scale-95 ${ isSessionActive ? 'bg-red-600 hover:bg-red-700 focus:ring-red-500/50 text-white' : 'bg-amber-500 hover:bg-amber-600 focus:ring-amber-500/50 text-gray-900'} ${ isSessionButtonDisabled ? 'opacity-50 cursor-not-allowed' : ''}`}>
+            {showSpinner ? (
+                <svg className="animate-spin h-8 w-8 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+            ) : ( <MicrophoneIcon className="w-8 h-8"/> )}
+          </button>
+          <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center w-20"></div>
+        </div>
+      );
+    };
+
+    // COMPONENT: CameraView.tsx
+    const { useEffect, useImperativeHandle, forwardRef } = React;
+    const blobToBase64 = (blob) => {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const base64data = reader.result;
+          resolve(base64data.split(',')[1]);
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    };
+    const CameraView = forwardRef(({ isVisible, isSessionActive, sendImage, onCameraError }, ref) => {
+      const videoRef = useRef(null);
+      const canvasRef = useRef(null);
+      const streamRef = useRef(null);
+      const frameIntervalRef = useRef(null);
+
+      useImperativeHandle(ref, () => ({
+        triggerScreenshot: () => {
+          const video = videoRef.current;
+          const canvas = canvasRef.current;
+          if (video && canvas && video.readyState >= 2 && video.videoWidth > 0) {
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return;
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            ctx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight);
+            
+            const dataUrl = canvas.toDataURL('image/png');
+            const a = document.createElement('a');
+            a.href = dataUrl;
+            a.download = `konstantinos-autoservisos-${new Date().toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-')}.png`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+          }
+        }
+      }));
+
+      useEffect(() => {
+        const setupCamera = async () => {
+          if (isVisible) {
+            try {
+              const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+              if (videoRef.current) {
+                streamRef.current = stream;
+                videoRef.current.srcObject = stream;
+              }
+            } catch (err) { 
+                console.error("Error accessing camera:", err);
+                let message = 'Nepodařilo se zapnout kameru.';
+                if (err.name === 'NotAllowedError') {
+                    message = 'Odmítl jsi přístup ke kameře. Povol ho v nastavení prohlížeče.';
+                } else if (err.name === 'NotFoundError') {
+                    message = 'Nenašel jsem žádnou kameru.';
+                }
+                onCameraError(message);
+            }
+          } else {
+            if (streamRef.current) {
+              streamRef.current.getTracks().forEach(track => track.stop());
+              streamRef.current = null;
+              if (videoRef.current) videoRef.current.srcObject = null;
+            }
+          }
+        };
+        setupCamera();
+        return () => { if (streamRef.current) streamRef.current.getTracks().forEach(track => track.stop()); };
+      }, [isVisible]);
+
+      useEffect(() => {
+        if (isVisible && isSessionActive) {
+          frameIntervalRef.current = window.setInterval(() => {
+            const video = videoRef.current;
+            const canvas = canvasRef.current;
+            if (video && canvas && video.readyState >= 2) {
+              const ctx = canvas.getContext('2d');
+              if (ctx) {
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                ctx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight);
+                canvas.toBlob(
+                  async (blob) => {
+                    if (blob) {
+                      const base64Data = await blobToBase64(blob);
+                      sendImage(base64Data);
+                    }
+                  }, 'image/jpeg', 0.7);
+              }
+            }
+          }, 1000 / 2); // 2 FPS
+        } else {
+          if (frameIntervalRef.current) {
+            clearInterval(frameIntervalRef.current);
+            frameIntervalRef.current = null;
+          }
+        }
+        return () => { if (frameIntervalRef.current) clearInterval(frameIntervalRef.current); };
+      }, [isVisible, isSessionActive, sendImage]);
+
+      return (
+        <div className={`w-full aspect-video bg-black rounded-lg overflow-hidden shadow-lg border border-gray-700 flex items-center justify-center flex-shrink-0 transition-all duration-300 ${isVisible ? 'max-h-96' : 'max-h-0 !p-0 !border-0'}`}>
+          <video ref={videoRef} className="w-full h-full object-cover" autoPlay playsInline muted />
+          <canvas ref={canvasRef} style={{ display: 'none' }} />
+        </div>
+      );
+    });
+
+    // COMPONENT: TaskCard.tsx
+    const CheckIcon = ({className}) => (
+        <svg xmlns="http://www.w3.org/2000/svg" className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+        </svg>
+    );
+
+    const TaskCard = ({ task, taskIndex, onStepToggle }) => {
+      return (
+        <div className="bg-gray-800 rounded-lg p-4 shadow-lg border border-gray-700">
+          <h3 className="text-lg font-bold text-amber-400 mb-3 border-b border-gray-600 pb-2">{task.title}</h3>
+          {task.diagram && (
+            <div className="mb-4 p-2 bg-black/50 rounded-md border border-gray-600">
+              <div className="w-full h-auto" dangerouslySetInnerHTML={{ __html: task.diagram }}/>
+            </div>
+          )}
+          <ul className="space-y-2">
+            {task.steps.map((step, stepIndex) => (
+              <li key={stepIndex} className="flex items-center">
+                <label className="flex items-center cursor-pointer text-gray-300 hover:text-white transition-colors w-full">
+                  <input type="checkbox" checked={step.status === 'done'} onChange={() => onStepToggle(taskIndex, stepIndex)} className="hidden"/>
+                  <div className={`w-6 h-6 mr-3 rounded-md flex-shrink-0 flex items-center justify-center border-2 transition-all duration-200 ${step.status === 'done' ? 'bg-amber-500 border-amber-500' : 'bg-gray-700 border-gray-500'}`}>
+                    {step.status === 'done' && <CheckIcon className="w-4 h-4 text-gray-900" />}
+                  </div>
+                  <span className={`flex-1 ${step.status === 'done' ? 'line-through text-gray-500' : ''}`}>{step.text}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
+    };
+
+    // APP: App.tsx
+    const { useState } = React;
+    const IdleState = ({ status, errorMessage }) => {
+      const getStatusInfo = () => {
+        switch (status) {
+          case 'idle': return { icon: 'M13.35 8.65a2.5 2.5 0 1 1-5-2.5 2.5 2.5 0 0 1 5 2.5Z', text: 'Stiskni tlačítko a řekni mi, co jsi zase podělal.', pulse: false };
+          case 'connecting': return { icon: 'M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83', text: 'Moment... nahazuju vercajk...', pulse: true };
+          case 'active': return { icon: 'M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z', text: 'Poslouchám... tak povídej.', pulse: true };
+          case 'error': return { icon: 'M18 6 6 18M6 6l12 12', text: errorMessage || 'Něco se posralo. Zkus to znova.', pulse: false };
+          default: return { icon: 'M13.35 8.65a2.5 2.5 0 1 1-5-2.5 2.5 2.5 0 0 1 5 2.5Z', text: 'Čekám...', pulse: false };
+        }
+      };
+
+      const { icon, text, pulse } = getStatusInfo();
+      
+      return (
+        <div className="flex-1 flex flex-col items-center justify-center text-center text-gray-500 p-4">
+          <div className={`relative w-24 h-24 mb-4 flex items-center justify-center`}>
+            {pulse && <div className="absolute w-full h-full rounded-full bg-amber-500/20 animate-ping" style={{ animationDuration: '1.5s' }}></div>}
+            <svg xmlns="http://www.w3.org/2000/svg" className="w-20 h-20 text-gray-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                {status === 'connecting' ? (
+                    <path d={icon} className="animate-spin" style={{transformOrigin: 'center'}} />
+                ) : ( <path d={icon} /> )}
+            </svg>
+          </div>
+          <p className="max-w-xs">{text}</p>
+        </div>
+      );
+    };
+
+    const App = () => {
+      const [tasks, setTasks] = useState([]);
+      const [isSessionActive, setIsSessionActive] = useState(false);
+      const [isAssistantSpeaking, setIsAssistantSpeaking] = useState(false);
+      const [showCamera, setShowCamera] = useState(false);
+      const [status, setStatus] = useState('idle');
+      const lastError = useRef(null);
+      const cameraViewRef = useRef(null);
+
+      const onTurnComplete = useCallback(() => {}, []);
+      
+      const onTaskReceived = useCallback((taskData) => {
+        const newTask = {
+          ...taskData,
+          steps: taskData.steps.map(text => ({ text, status: 'pending' })),
+        };
+        setTasks(prevTasks => [...prevTasks, newTask]);
+      }, []);
+
+      const handleStepToggle = (taskIndex, stepIndex) => {
+        setTasks(prevTasks => {
+          const newTasks = [...prevTasks];
+          const task = newTasks[taskIndex];
+          const step = task.steps[stepIndex];
+          step.status = step.status === 'pending' ? 'done' : 'pending';
+          return newTasks;
+        });
+      };
+
+      const onStatusChange = useCallback((newStatus, error) => {
+        setStatus(newStatus);
+        if(error) {
+            lastError.current = error;
+            if(error.includes("API klíč")) alert(error);
+        }
+        setIsSessionActive(newStatus === 'active');
+      }, []);
+
+      const onAssistantSpeakingChange = useCallback((isSpeaking) => {
+        setIsAssistantSpeaking(isSpeaking);
+      }, []);
+
+      const { startSession, closeSession, sendImage } = useKostourMechanik({ onTurnComplete, onStatusChange, onTaskReceived, onAssistantSpeakingChange });
+
+      const handleToggleSession = () => {
+        if (isSessionActive) {
+          closeSession();
+        } else {
+          lastError.current = null;
+          setTasks([]); 
+          startSession();
+        }
+      };
+      
+      const handleToggleCamera = () => setShowCamera((prev) => !prev);
+      const handleScreenshot = () => { if (showCamera) cameraViewRef.current?.triggerScreenshot(); };
+      const handleCameraError = useCallback((message) => {
+          onStatusChange('error', message);
+          setShowCamera(false);
+      }, [onStatusChange]);
+
+      return (
+        <div className="w-full max-w-lg h-screen sm:h-[95vh] sm:max-h-[900px] mx-auto bg-black sm:shadow-2xl sm:rounded-3xl flex flex-col overflow-hidden relative border-4 border-gray-800">
+          <Header />
+          <main className="flex-1 flex flex-col overflow-y-auto p-4 gap-4">
+            <CameraView ref={cameraViewRef} isVisible={showCamera} isSessionActive={isSessionActive} sendImage={sendImage} onCameraError={handleCameraError} />
+            {tasks.length > 0 ? (
+              <div className="flex-1 flex flex-col min-h-0 overflow-y-auto space-y-4">
+                {tasks.map((task, index) => (
+                  <TaskCard key={index} task={task} taskIndex={index} onStepToggle={handleStepToggle} />
+                ))}
+              </div>
+            ) : (
+               <IdleState status={status} errorMessage={lastError.current} />
+            )}
+          </main>
+          <footer className="p-4 bg-black/30 backdrop-blur-sm border-t border-gray-700">
+            <Controls
+              isSessionActive={isSessionActive}
+              isCameraEnabled={showCamera}
+              onToggleSession={handleToggleSession}
+              onToggleCamera={handleToggleCamera}
+              status={status}
+              onScreenshot={handleScreenshot}
+            />
+          </footer>
+        </div>
+      );
+    };
+
+    const rootElement = document.getElementById('root');
+    const root = ReactDOM.createRoot(rootElement);
+    root.render(<App />);
+});
+    </script>
+<script type="module" src="/index.tsx"></script>
+</body>
+</html>
